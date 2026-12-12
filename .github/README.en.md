@@ -28,6 +28,7 @@ The **node** context allows the following **basic** behaviours:
 
 - adding children nodes using the functions above.
 - `execute {}`: setting the behaviour when the command executes.
+- `redirect(target) {}`: redirecting subsequent parsing, with an optional context callback during parsing.
 - `get<>("name")`: get the value of argument placeholders.
 
 Also, `execute` returns `Any`, allowing receiving the return value when the command executes.
@@ -226,6 +227,87 @@ val contextDispatcher = dispatcher.withContext(context)
 
 contextDispatcher.execute("hello") // "Hello, Stellortus, aged 18!"
 ```
+
+## Node Redirection
+
+Use `redirect(target)` to continue parsing the remaining input from the target node's **children** after the current node matches. The target node's name does not need to be entered again.
+The optional callback uses the same Context instance as its receiver. It can read the arguments parsed so far with `get<T>(name)` and call Context member methods directly.
+
+```kotlin
+class PipelineContext : CommandContext() {
+    var selectedName = "default"
+        private set
+    var selectedTime = "now"
+        private set
+
+    fun setName(value: String) {
+        selectedName = value
+    }
+
+    fun setTime(value: String) {
+        selectedTime = value
+    }
+}
+
+val dispatcher = buildCommand<PipelineContext> {
+    val commandRoot = this
+
+    literal("pipeline") {
+        val pipelineNode = this
+
+        literal("as") {
+            string("name") {
+                redirect(pipelineNode) {
+                    setName(get<String>("name"))
+                }
+            }
+        }
+
+        literal("at") {
+            string("time") {
+                redirect(pipelineNode) {
+                    setTime(get<String>("time"))
+                }
+            }
+        }
+
+        literal("run") {
+            redirect(commandRoot)
+        }
+    }
+
+    literal("report") {
+        execute {
+            "$selectedName@$selectedTime"
+        }
+    }
+}
+
+fun runPipeline(command: String): Any =
+    dispatcher.withContext(PipelineContext()).execute(command)
+```
+
+In this example, `as` and `at` return to the children of `pipeline`, so they can appear repeatedly in any order, or be omitted.
+The `run` node returns to the root, where a complete command must follow, such as `report` or another `pipeline ...`.
+
+| Call | Return value |
+| --- | --- |
+| `runPipeline("pipeline run report")` | `default@now` |
+| `runPipeline("pipeline as Alice at morning as Bob run report")` | `Bob@morning` |
+| `runPipeline("pipeline at evening as Alice at morning as Bob run report")` | `Bob@morning` |
+| `runPipeline("pipeline as Alice run pipeline at evening run report")` | `Alice@evening` |
+
+Parsing `as Alice ... as Bob` calls `setName("Alice")` first, then `setName("Bob")`. The later call overwrites the member state.
+Here, `at` only records a time; it does not schedule execution. The names `pipeline`, `as`, `at`, and `run` are example literals with no special handling in the library.
+
+Execution rules:
+
+- The callback runs immediately when parsing reaches a redirected node, before parsing continues. It does not wait for the entire command to match successfully.
+- Context changes are not rolled back if subsequent parsing fails. Callbacks may also run while the parser tries other matching branches.
+- Callback return values are ignored. The final command result comes from the terminal node's `execute {}` block.
+- Permissions for the redirected node and its target are checked before the callback; the terminal node's permission is checked before final execution.
+- A redirected node cannot also have children. Configuring both throws `IllegalStateException`.
+- `withContext` reuses the supplied instance; custom member state is not automatically reset between calls. The example creates a fresh instance for each call, while nested redirections continue using the same instance within that call.
 
 ## Permission Setting
 

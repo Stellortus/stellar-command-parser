@@ -28,6 +28,7 @@ val dispatcher = buildCommand {
 
 - 使用上述函数添加子节点。
 - `execute {}`：设置命令执行时的行为。
+- `redirect(target) {}`：重定向后续解析，并可在解析时调用上下文回调。
 - `get<>("name")`：获取参数占位符的值。
 
 另外，`execute` 返回 `Any`，可以在执行命令时接收返回值。
@@ -226,6 +227,87 @@ val contextDispatcher = dispatcher.withContext(context)
 
 contextDispatcher.execute("hello") // "Hello, Stellortus, aged 18!"
 ```
+
+## 节点重定向
+
+使用 `redirect(target)`，在当前节点匹配后，从目标节点的**子节点**继续解析剩余输入，不需要再次输入目标节点的名字。
+可选回调以同一个 Context 实例为接收者，能够通过 `get<T>(name)` 读取当前已解析的参数，并直接调用 Context 的成员方法。
+
+```kotlin
+class PipelineContext : CommandContext() {
+    var selectedName = "default"
+        private set
+    var selectedTime = "now"
+        private set
+
+    fun setName(value: String) {
+        selectedName = value
+    }
+
+    fun setTime(value: String) {
+        selectedTime = value
+    }
+}
+
+val dispatcher = buildCommand<PipelineContext> {
+    val commandRoot = this
+
+    literal("pipeline") {
+        val pipelineNode = this
+
+        literal("as") {
+            string("name") {
+                redirect(pipelineNode) {
+                    setName(get<String>("name"))
+                }
+            }
+        }
+
+        literal("at") {
+            string("time") {
+                redirect(pipelineNode) {
+                    setTime(get<String>("time"))
+                }
+            }
+        }
+
+        literal("run") {
+            redirect(commandRoot)
+        }
+    }
+
+    literal("report") {
+        execute {
+            "$selectedName@$selectedTime"
+        }
+    }
+}
+
+fun runPipeline(command: String): Any =
+    dispatcher.withContext(PipelineContext()).execute(command)
+```
+
+示例中的 `as`、`at` 回到 `pipeline` 的子节点，因此可以按任意顺序重复出现，也可以省略。
+`run` 回到根节点，后面需要接完整命令，例如 `report` 或新的 `pipeline ...`。
+
+| 调用 | 返回值 |
+| --- | --- |
+| `runPipeline("pipeline run report")` | `default@now` |
+| `runPipeline("pipeline as Alice at morning as Bob run report")` | `Bob@morning` |
+| `runPipeline("pipeline at evening as Alice at morning as Bob run report")` | `Bob@morning` |
+| `runPipeline("pipeline as Alice run pipeline at evening run report")` | `Alice@evening` |
+
+解析 `as Alice ... as Bob` 时，会先调用 `setName("Alice")`，再调用 `setName("Bob")`，由后一次调用覆盖成员状态。
+`at` 在这里只记录时间，不会安排定时执行。`pipeline`、`as`、`at`、`run` 都是示例定义的字面量，库没有针对这些名字的特殊处理。
+
+执行规则：
+
+- 回调在解析到重定向节点时立即调用，之后才继续解析；不是等整条命令匹配成功才调用。
+- 后续解析失败时，已经发生的 Context 修改不会回滚。解析器尝试其他匹配分支时，也可能触发回调。
+- 回调返回值会被忽略。命令的最终结果来自终点节点的 `execute {}`。
+- 重定向节点与目标节点的权限会在回调之前检查，终点节点的权限在最终执行前检查。
+- 重定向节点不能同时拥有子节点，否则在配置时抛出 `IllegalStateException`。
+- `withContext` 会复用传入的实例；自定义成员状态不会在下一次调用时自动重置。示例为每次调用创建新实例，嵌套重定向则继续使用本次的同一个实例。
 
 ## 权限设置
 

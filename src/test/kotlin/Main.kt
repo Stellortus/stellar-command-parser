@@ -6,8 +6,10 @@ import top.stellortus.command_parser.exceptions.ContextUndefinedException
 import top.stellortus.command_parser.exceptions.DeprecatedResolverUndefinedException
 import top.stellortus.command_parser.exceptions.IllegalPermissionSettingException
 import top.stellortus.command_parser.exceptions.PermissionDeniedException
+import top.stellortus.command_parser.exceptions.UnknownCommandException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 
 class Main {
@@ -339,5 +341,81 @@ class Main {
         with(dispatcher) {
             assertCommandEquals("hello to Stellortus: 1 2 3 4 5", "hello to Stellortus 1 2 3 4 5")
         }
+    }
+
+    @Test
+    fun redirectTest() {
+        class StateContext : CommandContext() {
+            var selectedName = "default"
+                private set
+            var selectedTime = "now"
+                private set
+            val calls = mutableListOf<String>()
+
+            fun setName(value: String) {
+                selectedName = value
+                calls.add("name:$value")
+            }
+
+            fun setTime(value: String) {
+                selectedTime = value
+                calls.add("time:$value")
+            }
+        }
+
+        val dispatcher = buildCommand<StateContext> {
+            val commandRoot = this
+
+            literal("pipeline") {
+                val pipelineNode = this
+
+                literal("as") {
+                    string("name") {
+                        redirect(pipelineNode) {
+                            setName(get<String>("name"))
+                        }
+                    }
+                }
+
+                literal("at") {
+                    string("time") {
+                        redirect(pipelineNode) {
+                            setTime(get<String>("time"))
+                        }
+                    }
+                }
+
+                literal("run") {
+                    redirect(commandRoot)
+                }
+            }
+
+            literal("report") {
+                execute {
+                    calls.add("report")
+                    "$selectedName@$selectedTime"
+                }
+            }
+        }
+
+        val context = StateContext()
+        val result = dispatcher.withContext(context).execute(
+            "pipeline as Alice at morning as Bob run pipeline at evening run report"
+        )
+
+        assertEquals("Bob@evening", result)
+        assertEquals("Bob", context.selectedName)
+        assertEquals("evening", context.selectedTime)
+        assertEquals(
+            listOf("name:Alice", "time:morning", "name:Bob", "time:evening", "report"),
+            context.calls,
+        )
+
+        val failedContext = StateContext()
+        assertFailsWith<UnknownCommandException> {
+            dispatcher.withContext(failedContext).execute("pipeline as Carol run missing")
+        }
+        assertEquals("Carol", failedContext.selectedName)
+        assertEquals(listOf("name:Carol"), failedContext.calls)
     }
 }

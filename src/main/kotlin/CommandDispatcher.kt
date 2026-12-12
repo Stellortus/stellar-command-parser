@@ -42,20 +42,29 @@ class CommandDispatcher<T : CommandContext> internal constructor(
     private fun resolve(
         node: CommandNode<T>,
         tokens: List<String>,
+        context: T,
         step: Int = 0,
         nodeCount: Int = 0,
         arguments: Map<String, Any?> = emptyMap(),
     ): List<Match<T>> = buildList {
+        val target = node.redirectTarget
+        if (target != null) {
+            context.putAll(arguments)
+            val command = tokens.joinToString(" ")
+            checkPermission(context, maxOf(node.permission, target.permission), command)
+            node.redirectBehaviour?.invoke(context)
+        }
+
         if (step >= tokens.size) {
             add(Match(node, nodeCount, arguments))
             return@buildList
         }
 
         val token = tokens[step]
-        for (child in node.nextNodes) {
+        for (child in (target ?: node).nextNodes) {
             when (child) {
                 is LiteralNode<*> -> if (child.name == token) {
-                    addAll(resolve(child, tokens, step + 1, nodeCount + 1, arguments))
+                    addAll(resolve(child, tokens, context, step + 1, nodeCount + 1, arguments))
                 }
 
                 is ArgumentNode<*> -> {
@@ -63,7 +72,7 @@ class CommandDispatcher<T : CommandContext> internal constructor(
                     val label = tokens.subList(step, end).joinToString(" ")
                     if (child.argument.match(label)) {
                         addAll(resolve(
-                            child, tokens, end, nodeCount + 1,
+                            child, tokens, context, end, nodeCount + 1,
                             arguments + (child.name to child.argument.parse(label)),
                         ))
                     }
@@ -71,13 +80,23 @@ class CommandDispatcher<T : CommandContext> internal constructor(
 
                 is ChoiceNode<*> -> if (token in child.names) {
                     addAll(resolve(
-                        child, tokens, step + 1, nodeCount + 1,
+                        child, tokens, context, step + 1, nodeCount + 1,
                         arguments + (child.name to token),
                     ))
                 }
 
                 else -> {}
             }
+        }
+    }
+
+    private fun checkPermission(context: T, permission: Int, command: String) {
+        val currentPermission = permissionProvider(context)
+        if (currentPermission < permission) {
+            throw PermissionDeniedException(
+                "Current permission($currentPermission)" +
+                        " isn't allowed to execute “$command”($permission required)!"
+            )
         }
     }
 
@@ -90,7 +109,7 @@ class CommandDispatcher<T : CommandContext> internal constructor(
         context.putAll(variables)
         val tokens = command.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
 
-        val matches = resolve(root, tokens)
+        val matches = resolve(root, tokens, context)
         // Count matched nodes, not consumed tokens: a greedy argument is still only one node.
         // maxByOrNull keeps the first match on ties, preserving the sibling priority order.
         val match = matches.filter { it.node.executeBehaviour != null }.maxByOrNull { it.nodeCount }
@@ -100,13 +119,7 @@ class CommandDispatcher<T : CommandContext> internal constructor(
         context.putAll(match.arguments)
         val matchingNode = match.node
 
-        val currentPermission = permissionProvider(context)
-        if (currentPermission < matchingNode.permission) {
-            throw PermissionDeniedException(
-                "Current permission($currentPermission)" +
-                        " isn't allowed to execute “$command”(${matchingNode.permission} required)!"
-            )
-        }
+        checkPermission(context, matchingNode.permission, command)
         root.permissionProvider = permissionProvider
         matchingNode.deprecatedValue?.let {
             resolver?.invoke(it)

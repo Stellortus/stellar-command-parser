@@ -22,6 +22,8 @@ abstract class CommandNode<T : CommandContext>(private val parent: CommandNode<T
         sortedSetOf(comparator)
 
     internal var executeBehaviour: ExecuteBehaviour<T>? = null
+    internal var redirectTarget: CommandNode<T>? = null
+    internal var redirectBehaviour: ExecuteBehaviour<T>? = null
     var commandDescription: String? = null
     internal var permission: Int = Int.MIN_VALUE
 
@@ -44,6 +46,7 @@ abstract class CommandNode<T : CommandContext>(private val parent: CommandNode<T
      * node's permission before [block] configures it.
      */
     private fun <R : CommandNode<T>> child(name: String, create: () -> R, block: R.() -> Unit): R {
+        check(redirectTarget == null) { "Cannot add children to a redirected node" }
         @Suppress("UNCHECKED_CAST")
         val node = nextNodes.firstOrNull { it.name == name } as R? ?: create().also { nextNodes.add(it) }
         node.permission = permission
@@ -84,6 +87,12 @@ abstract class CommandNode<T : CommandContext>(private val parent: CommandNode<T
 
     fun deprecated(replaceWith: String) {
         this.deprecatedValue = replaceWith
+    }
+
+    fun redirect(target: CommandNode<T>, block: ExecuteBehaviour<T>? = null) {
+        check(nextNodes.isEmpty()) { "Cannot redirect a node with children" }
+        redirectTarget = target
+        redirectBehaviour = block
     }
 }
 
