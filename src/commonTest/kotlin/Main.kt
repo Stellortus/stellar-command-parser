@@ -1,4 +1,3 @@
-import org.junit.jupiter.api.assertThrows
 import top.stellortus.command_parser.CommandContext
 import top.stellortus.command_parser.CommandDispatcher
 import top.stellortus.command_parser.buildCommand
@@ -20,7 +19,7 @@ class Main {
 
     context(dispatcher: CommandDispatcher<*>)
     inline fun <reified T : Throwable> assertCommandThrows(command: String) =
-        assertThrows<T> { dispatcher.execute(command) }
+        assertFailsWith<T> { dispatcher.execute(command) }
 
     @Test
     fun basicTest() {
@@ -193,7 +192,7 @@ class Main {
 
     @Test
     fun permissionTest() {
-        assertThrows<IllegalPermissionSettingException> {
+        assertFailsWith<IllegalPermissionSettingException> {
             buildCommand {
                 literal("hello") {
                     requirePermission(4)

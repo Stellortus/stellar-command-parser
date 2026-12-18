@@ -1,7 +1,6 @@
 package top.stellortus.command_parser
 
 import top.stellortus.command_parser.exceptions.IllegalPermissionSettingException
-import java.util.*
 
 typealias ExecuteBehaviour<T> = T.() -> Any
 
@@ -11,15 +10,15 @@ val comparator = compareBy<CommandNode<*>>({ it.priority }, { it.pathName })
 abstract class CommandNode<T : CommandContext>(private val parent: CommandNode<T>?, val name: String) {
     /**
      * The names from the root down to this node, joined with `/`. Siblings are kept in a
-     * [SortedSet] keyed on it, and it is what gives a node its identity (see [equals]/[hashCode]).
+     * list sorted by priority and path. The path gives a node its identity (see [equals]/[hashCode]).
      *
      * Reading values back does not go through it: a parsed argument is stored, and read, under its
      * own [name] — see [CommandContext.get].
      */
     val pathName: String get() = "${parent?.pathName ?: ""}/$name"
 
-    internal val nextNodes: SortedSet<CommandNode<T>> =
-        sortedSetOf(comparator)
+    private val children = mutableListOf<CommandNode<T>>()
+    internal val nextNodes: List<CommandNode<T>> get() = children.sortedWith(comparator)
 
     internal var executeBehaviour: ExecuteBehaviour<T>? = null
     internal var redirectTarget: CommandNode<T>? = null
@@ -48,7 +47,7 @@ abstract class CommandNode<T : CommandContext>(private val parent: CommandNode<T
     private fun <R : CommandNode<T>> child(name: String, create: () -> R, block: R.() -> Unit): R {
         check(redirectTarget == null) { "Cannot add children to a redirected node" }
         @Suppress("UNCHECKED_CAST")
-        val node = nextNodes.firstOrNull { it.name == name } as R? ?: create().also { nextNodes.add(it) }
+        val node = nextNodes.firstOrNull { it.name == name } as R? ?: create().also { children.add(it) }
         node.permission = permission
         node.block()
         return node
@@ -108,7 +107,7 @@ private fun <T : CommandContext> helpLines(
     val permission = permissionProvider(context)
     val commands = buildSet<CommandNode<*>> {
         addAll(node.nextNodes.filter { it.permission <= permission })
-    }.toSortedSet(comparator)
+    }.sortedWith(comparator)
 
     val currentHelp = node.takeIf { it !is RootNode }?.let { node ->
         val path = prefix.joinToString(" ")

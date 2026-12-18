@@ -1,5 +1,7 @@
 package top.stellortus.command_parser
 
+import kotlin.jvm.JvmName
+
 import top.stellortus.command_parser.exceptions.CommandNotExecutableException
 import top.stellortus.command_parser.exceptions.ContextUndefinedException
 import top.stellortus.command_parser.exceptions.DeprecatedResolverUndefinedException

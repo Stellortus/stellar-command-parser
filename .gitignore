@@ -18,6 +18,7 @@ out/
 
 ### Kotlin ###
 .kotlin
+node_modules/
 
 ### Eclipse ###
 .apt_generated
